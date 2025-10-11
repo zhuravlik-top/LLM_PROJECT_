@@ -1,0 +1,32 @@
+from typing import Any, List
+import logging
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from src.application.models.agent_state import AgentState
+from src.application.workflows.workflow import get_compiled_graph
+from langchain_core.messages import AIMessage, HumanMessage, BaseMessage
+from src.domain.entities.internal.chatbot_response import ChatbotResponse
+from src.domain.entities.internal.user_request import UserRequest
+from src.application.workflows.chatbot import Chatbot
+
+router = APIRouter(prefix="/query", tags=["query"])
+logger = logging.getLogger(__name__)
+
+@router.post("", response_model=ChatbotResponse)
+async def query_endpoint(
+    user_request: UserRequest,
+    graph=Depends(get_compiled_graph),
+):
+    try:
+        chatbot = Chatbot(graph)
+        response = await chatbot.run(user_request)
+        return response
+    
+    except Exception as exc:
+        # Log full stacktrace for easier debugging, then return a clean HTTP error
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
