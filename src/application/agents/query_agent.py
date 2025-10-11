@@ -29,23 +29,23 @@ class QueryAgent(BaseAgent):
         return state
     
     async def _handle_output(self, result, state: AgentState) -> AgentState:
-        logger.info(f"QueryAgent output: {result.content}")
+        logger.info("QueryAgent output: %s", result.content)
 
         # If the result contains tool calls, the agent is not done yet
         # Return state as-is and let the workflow execute the tools
         if self._is_tool_call_message(result):
-            logger.info(f"QueryAgent requested {len(result.tool_calls)} tool call(s)")
+            logger.info("QueryAgent requested %s tool call(s)", len(result.tool_calls))
             return state
 
         # Now we have the final answer, parse it
         try:
             job_postings_ids = QueryAgentOutputIds.model_validate_json(result.content)
-            logger.info(f"Job postings IDs: {job_postings_ids.ids}")
+            logger.info("Job postings IDs: %s", job_postings_ids.ids)
             job_postings = await self._get_job_postings_by_ids(job_postings_ids.ids, state)
-            logger.info(f"Retrieved {len(job_postings)} job postings")
+            logger.info("Retrieved %s job postings", len(job_postings))
             formatted_result = QueryAgentOutput(retrieved_job_postings=job_postings)
         except (ValidationError, JSONDecodeError) as e:
-            logger.error(f"QueryAgent output is not valid: {e}")
+            logger.error("QueryAgent output is not valid: %s", e)
             raise ValueError(f"QueryAgent output is not valid: {e}")
 
         state["query_agent_output"] = formatted_result

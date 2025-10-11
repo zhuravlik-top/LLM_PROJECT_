@@ -3,4 +3,5 @@ from typing import List
 from src.domain.entities.internal.job_posting_response import JobPostingResponse
 
 class ChatbotResponse(BaseModel):
-    answer: List[JobPostingResponse]
+    answer: str
+    job_postings: List[JobPostingResponse]

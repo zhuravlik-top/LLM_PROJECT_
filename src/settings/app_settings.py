@@ -53,6 +53,12 @@ class AppSettings(BaseSettings):
     )
     
     
+    # Database URL (optional - can be constructed from components)
+    DATABASE_URL: Optional[str] = Field(
+        default=None,
+        description="Complete database URL (overrides individual components if provided)"
+    )
+    
     # Individual database components
     DATABASE_HOST: str = Field(
         default="localhost",
@@ -122,6 +128,22 @@ class AppSettings(BaseSettings):
     EMBEDDINGS_MODEL: Optional[str] = Field(
         default=None,
         description="Embeddings model name (optional if provider has default)"
+    )
+
+    # Per-agent overrides (optional) - ModerationAgent
+    MODERATION_AGENT_LLM_PROVIDER: Optional[str] = Field(
+        default=None,
+        description="Override LLM provider for ModerationAgent (openai, ollama)"
+    )
+    MODERATION_AGENT_LLM_MODEL: Optional[str] = Field(
+        default=None,
+        description="Override LLM model for ModerationAgent"
+    )
+    MODERATION_AGENT_LLM_TEMPERATURE: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description="Override generation temperature for ModerationAgent"
     )
 
     # Per-agent overrides (optional) - QueryAgent

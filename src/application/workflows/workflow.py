@@ -10,6 +10,7 @@ from langchain_core.embeddings import Embeddings
 
 from src.application.models.agent_state import AgentState
 from src.application.agents.query_agent import QueryAgent
+from src.application.agents.moderation_agent import ModerationAgent
 from src.application.tools.job_posting_vector_search_tool import JobPostingVectorSearchTool
 from src.settings.app_settings import get_settings
 from src.application.llm.llm_factory import get_chat_model, get_embeddings_model
@@ -27,6 +28,15 @@ def _needs_tool(state: AgentState) -> bool:
     return isinstance(last, AIMessage) and bool(getattr(last, "tool_calls", None))
 
 
+def _is_query_relevant(state: AgentState) -> bool:
+    """Return True if the query passed moderation (is relevant)."""
+    moderation_output = state.get("moderation_output")
+    if moderation_output is None:
+        logger.warning("Moderation output not found in state, treating as irrelevant")
+        return False
+    return moderation_output.is_relevant
+
+
 def get_compiled_graph() -> CompiledStateGraph:
     settings = get_settings()
     
@@ -36,14 +46,25 @@ def get_compiled_graph() -> CompiledStateGraph:
 
     tools = [JobPostingVectorSearchTool()]
 
+    # Add agents
+    graph.add_node("moderation_agent", ModerationAgent())
     graph.add_node("query_agent", QueryAgent(tools=tools))
 
     # Tool execution node
     graph.add_node("tools", ToolNode(tools=tools))
 
-    # Wiring with conditional routing for tool use
-    graph.add_edge(START, "query_agent")
-    graph.add_conditional_edges("query_agent", _needs_tool, {True: "tools", False: END})
+    # Wiring: START -> moderation -> (relevant?) -> query_agent -> (tools?) -> END
+    graph.add_edge(START, "moderation_agent")
+    graph.add_conditional_edges(
+        "moderation_agent", 
+        _is_query_relevant, 
+        {True: "query_agent", False: END}
+    )
+    graph.add_conditional_edges(
+        "query_agent", 
+        _needs_tool, 
+        {True: "tools", False: END}
+    )
     graph.add_edge("tools", "query_agent")
 
     compiled_graph = graph.compile(checkpointer=MemorySaver())

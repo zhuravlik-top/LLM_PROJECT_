@@ -21,9 +21,28 @@ class Chatbot:
         return [HumanMessage(content=request.query)]
 
     def _get_response_from_state(self, state: AgentState) -> ChatbotResponse:
-        job_postings = state.get("query_agent_output", {}).retrieved_job_postings
+        # Check if query was filtered by moderation
+        moderation_output = state.get("moderation_output")
+        if moderation_output and not moderation_output.is_relevant:
+            return ChatbotResponse(
+                answer=f"Irrelevant query. {moderation_output.reason}",
+                job_postings=[]
+            )
+        
+        # Get job postings from query agent
+        query_agent_output = state.get("query_agent_output")
+        if not query_agent_output:
+            return ChatbotResponse(
+                answer="Failed to process your request.",
+                job_postings=[]
+            )
+        
+        job_postings = query_agent_output.retrieved_job_postings
         job_postings_response = transform_job_postings(job_postings)
-        return ChatbotResponse(answer=job_postings_response)
+        return ChatbotResponse(
+            answer="Your request was processed successfully.",
+            job_postings=job_postings_response
+        )
 
     @observe(name="chatbot.run")
     async def run(self, request: UserRequest) -> ChatbotResponse:
