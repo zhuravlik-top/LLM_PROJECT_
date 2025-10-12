@@ -170,6 +170,22 @@ class AppSettings(BaseSettings):
         description="Override embeddings model for QueryAgent"
     )
 
+    # Per-agent overrides (optional) - ParserAgent
+    PARSER_AGENT_LLM_PROVIDER: Optional[str] = Field(
+        default=None,
+        description="Override LLM provider for ParserAgent (openai, ollama)"
+    )
+    PARSER_AGENT_LLM_MODEL: Optional[str] = Field(
+        default=None,
+        description="Override LLM model for ParserAgent"
+    )
+    PARSER_AGENT_LLM_TEMPERATURE: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description="Override generation temperature for ParserAgent"
+    )
+
     # Ollama settings
     OLLAMA_BASE_URL: str = Field(
         default="http://localhost:11434",
@@ -213,6 +229,10 @@ class AppSettings(BaseSettings):
     LANGFUSE_SECRET_KEY: str = Field(
         default="langfuse",
         description="Langfuse secret key"
+    )
+
+    PROMPTS_PATH: str = Field(
+        description="Path to prompts"
     )
     
     @property

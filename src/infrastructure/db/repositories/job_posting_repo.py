@@ -19,17 +19,10 @@ class JobPostingRepository(BaseRepository[JobPosting]):
         query_vector: Union[List[float], np.ndarray], 
         limit: int = 10, 
         similarity_threshold: Optional[float] = None
-    ) -> List[JobPosting]:
+    ) -> List[int]:
+        """Perform vector similarity search and return only job posting IDs."""
         query = (
-            select(
-                JobPosting.id,
-                JobPosting.title,
-                JobPosting.description,
-                JobPosting.company,
-                JobPosting.location,
-                JobPosting.url,
-            )
-            .where(JobPosting.description != "")
+            select(JobPosting.id)
             .where(func.length(JobPosting.description) > 1000)
             .where(JobPosting.embedding.cosine_distance(query_vector) <= similarity_threshold)
             .order_by(JobPosting.embedding.cosine_distance(query_vector))
@@ -37,4 +30,4 @@ class JobPostingRepository(BaseRepository[JobPosting]):
         )
 
         result = await self.session.execute(query)
-        return result.all()
+        return [row[0] for row in result.all()]

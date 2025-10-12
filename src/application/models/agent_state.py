@@ -4,6 +4,7 @@ from langchain_core.messages import BaseMessage
 from src.application.models.query_agent_models import QueryAgentOutput
 from src.application.models.moderation_agent_models import ModerationAgentOutput
 from langgraph.graph.message import add_messages
+from src.application.models.parser_agent_models import ParserAgentOutput
 
 
 class AgentState(TypedDict):
@@ -11,3 +12,4 @@ class AgentState(TypedDict):
     messages: NotRequired[Annotated[List[BaseMessage], add_messages]]
     moderation_output: NotRequired[ModerationAgentOutput]
     query_agent_output: NotRequired[QueryAgentOutput]
+    parser_output: NotRequired[ParserAgentOutput]

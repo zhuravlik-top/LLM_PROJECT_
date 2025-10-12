@@ -7,7 +7,7 @@ class QueryAgentInput(BaseAgentInput):
     pass
 
 class QueryAgentOutputIds(BaseModel):
-    ids: List[str]
+    ids: List[int]
 
 class QueryAgentOutput(BaseAgentOutput):
     retrieved_job_postings: List[JobPosting]

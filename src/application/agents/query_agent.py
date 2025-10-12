@@ -29,16 +29,18 @@ class QueryAgent(BaseAgent):
         return state
     
     async def _handle_output(self, result, state: AgentState) -> AgentState:
-        logger.info("QueryAgent output: %s", result.content)
-
         # If the result contains tool calls, the agent is not done yet
         # Return state as-is and let the workflow execute the tools
         if self._is_tool_call_message(result):
             logger.info("QueryAgent requested %s tool call(s)", len(result.tool_calls))
             return state
 
+        # Check if the last tool execution resulted in an error
+        self._check_for_tool_errors(state)
+
         # Now we have the final answer, parse it
         try:
+            logger.info("QueryAgent output: %s", result.content)
             job_postings_ids = QueryAgentOutputIds.model_validate_json(result.content)
             logger.info("Job postings IDs: %s", job_postings_ids.ids)
             job_postings = await self._get_job_postings_by_ids(job_postings_ids.ids, state)
@@ -51,16 +53,13 @@ class QueryAgent(BaseAgent):
         state["query_agent_output"] = formatted_result
         return state
 
-    async def _get_job_postings_by_ids(self, ids: List[str], state: AgentState) -> List[JobPosting]:
+    async def _get_job_postings_by_ids(self, ids: List[int], state: AgentState) -> List[JobPosting]:
         """Retrieve full job postings from database by their IDs."""
         from src.infrastructure.db.postgres_utils import db_manager
         from src.infrastructure.db.repositories.job_posting_repo import JobPostingRepository
         
-        # Convert string IDs to integers (database expects int IDs)
-        int_ids = [int(id_str) for id_str in ids]
-        
         async with db_manager.get_uow() as uow:
             repo = JobPostingRepository(uow.session)  # type: ignore[arg-type]
-            job_postings = await repo.get_by_ids(int_ids)
+            job_postings = await repo.get_by_ids(ids)
         
         return job_postings

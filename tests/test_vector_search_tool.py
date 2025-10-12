@@ -17,16 +17,9 @@ class TestVectorSearchTool:
     """Test cases for VectorSearchTool."""
     
     @pytest.fixture
-    def sample_job_posting_row(self):
-        """Create a sample database row for testing."""
-        row = Mock()
-        row.id = "job-123"
-        row.title = "Python Developer"
-        row.company = "TechCorp"
-        row.location = "Moscow"
-        row.url = "https://example.com/job/1"
-        row.description = "We are looking for a Python developer with experience in Django and Flask."
-        return row
+    def sample_job_posting_ids(self):
+        """Create sample job posting IDs for testing."""
+        return [123, 456, 789]
     
     def test_tool_initialization(self):
         """Test that VectorSearchTool initializes correctly."""
@@ -35,7 +28,7 @@ class TestVectorSearchTool:
         assert "vector embeddings and cosine similarity" in tool.description
     
     @pytest.mark.asyncio
-    async def test_vector_search_success(self, sample_job_posting_row):
+    async def test_vector_search_success(self, sample_job_posting_ids):
         """Test successful vector search execution."""
         # Create tool
         tool = VectorSearchTool()
@@ -59,7 +52,7 @@ class TestVectorSearchTool:
             
             mock_uow = AsyncMock()
             mock_repo = Mock(spec=JobPostingRepository)
-            mock_repo.vector_search = AsyncMock(return_value=[sample_job_posting_row])
+            mock_repo.vector_search = AsyncMock(return_value=sample_job_posting_ids)
             
             mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
             mock_uow.__aexit__ = AsyncMock()
@@ -73,7 +66,9 @@ class TestVectorSearchTool:
                 result = await tool._arun(query="python developer")
             
             # Assert
-            assert "job-123" in result
+            assert "123" in result
+            assert "456" in result
+            assert "789" in result
             mock_repo.vector_search.assert_called_once()
     
     @pytest.mark.asyncio
@@ -138,24 +133,12 @@ class TestJobPostingRepository:
         """Create a JobPostingRepository with mocked session."""
         return JobPostingRepository(mock_session)
     
-    @pytest.fixture
-    def sample_job_posting_row(self):
-        """Create a sample database row for testing."""
-        row = Mock()
-        row.id = "job-456"
-        row.title = "Senior Python Developer"
-        row.company = "TechCorp"
-        row.location = "Moscow, Russia"
-        row.url = "https://example.com/job/1"
-        row.description = "We are looking for a senior Python developer."
-        return row
-    
     @pytest.mark.asyncio
-    async def test_vector_search_basic(self, repo, sample_job_posting_row):
+    async def test_vector_search_basic(self, repo):
         """Test basic vector search."""
-        # Mock the session execute method
+        # Mock the session execute method to return ID tuples
         mock_result = Mock()
-        mock_result.all = Mock(return_value=[sample_job_posting_row])
+        mock_result.all = Mock(return_value=[(456,), (789,), (123,)])
         repo.session.execute = AsyncMock(return_value=mock_result)
         
         query_vector = [0.2] * 1536
@@ -166,5 +149,7 @@ class TestJobPostingRepository:
         )
         
         repo.session.execute.assert_called_once()
-        assert len(results) == 1
-        assert results[0].id == "job-456"
+        assert len(results) == 3
+        assert results[0] == 456
+        assert results[1] == 789
+        assert results[2] == 123

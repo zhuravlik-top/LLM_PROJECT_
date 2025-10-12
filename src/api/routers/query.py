@@ -27,6 +27,7 @@ async def query_endpoint(
     
     except Exception as exc:
         # Log full stacktrace for easier debugging, then return a clean HTTP error
+        logger.exception("Query endpoint failed: %s", str(exc))
         raise HTTPException(status_code=500, detail=str(exc))
 
 

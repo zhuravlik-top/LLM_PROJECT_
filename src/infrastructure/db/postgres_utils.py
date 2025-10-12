@@ -88,6 +88,19 @@ class DatabaseManager:
             logger.error("Database ping failed: %s", exc)
             return False
 
+    async def ensure_tables_exist(self) -> None:
+        """Ensure all SQLModel tables are created in the database."""
+        from sqlmodel import SQLModel
+        
+        logger.info("Ensuring database tables exist")
+        try:
+            async with self.engine.begin() as conn:
+                await conn.run_sync(SQLModel.metadata.create_all)
+            logger.info("Database tables verified/created successfully")
+        except Exception as exc:
+            logger.exception("Failed to create database tables: %s", exc)
+            raise
+
 
 def _create_async_engine() -> AsyncEngine:
     """Create and return AsyncEngine configured for asyncpg."""

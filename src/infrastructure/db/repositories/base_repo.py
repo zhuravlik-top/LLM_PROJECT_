@@ -309,7 +309,12 @@ class BaseRepository(Generic[T]):
                 for col in updatable_columns:
                     setattr(existing, col, getattr(incoming, col))
             else:
+                # Build payload for insert, excluding id from updates but INCLUDING it for inserts when provided
                 payload = {col: getattr(incoming, col) for col in model_columns if col != 'id'}
+                if 'id' in model_columns:
+                    incoming_id = getattr(incoming, 'id', None)
+                    if incoming_id is not None:
+                        payload['id'] = incoming_id
                 to_insert.append(self.model_class(**payload))
         if to_insert:
             self.session.add_all(to_insert)

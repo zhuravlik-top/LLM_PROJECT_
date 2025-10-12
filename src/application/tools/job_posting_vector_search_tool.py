@@ -43,32 +43,37 @@ class JobPostingVectorSearchTool(BaseTool):
         **kwargs
     ) -> str:
         """Execute vector search and return matching `JobPosting` objects."""
-        logger.info("Vector search tool called with query: %s", query)
+        try:
+            logger.info("Vector search tool called with query: %s", query)
 
-        settings = get_settings()
-        embedding_model = get_embeddings_model(settings.EMBEDDINGS_PROVIDER, settings.EMBEDDINGS_MODEL)
+            settings = get_settings()
+            embedding_model = get_embeddings_model(settings.EMBEDDINGS_PROVIDER, settings.EMBEDDINGS_MODEL)
+                
+            query_vector = embedding_model.embed_query(query)
+            logger.info("Query embedding generated, dimension: %s", len(query_vector))
             
-        query_vector = embedding_model.embed_query(query)
-        logger.info("Query embedding generated, dimension: %s", len(query_vector))
-        
-        # Perform vector search within a UnitOfWork so session/transaction is scoped
-        # Using the global db_manager instance. Allow test injection of repo.
-        logger.info("Starting database vector search")
+            # Perform vector search within a UnitOfWork so session/transaction is scoped
+            # Using the global db_manager instance. Allow test injection of repo.
+            logger.info("Starting database vector search")
+                
+            async with db_manager.get_uow() as uow:
+                repo = JobPostingRepository(uow.session)  # type: ignore[arg-type]
+                results = await repo.vector_search(
+                    query_vector=query_vector,
+                    limit=settings.LIMIT,
+                    similarity_threshold=settings.SIMILARITY_THRESHOLD,
+                )
             
-        async with db_manager.get_uow() as uow:
-            repo = JobPostingRepository(uow.session)  # type: ignore[arg-type]
-            results = await repo.vector_search(
-                query_vector=query_vector,
-                limit=settings.LIMIT,
-                similarity_threshold=settings.SIMILARITY_THRESHOLD,
-            )
-        
-        logger.info("Vector search completed, found %s results", len(results))
+            logger.info("Vector search completed, found %s results", len(results))
 
-        # Return only IDs to the LLM - this makes it easier for the model to follow prompt instructions
-        # The full job posting data will be retrieved later using these IDs
-        ids_only = [{"id": row.id} for row in results]
-        return str(ids_only)
+            # Return only IDs to the LLM - this makes it easier for the model to follow prompt instructions
+            # The full job posting data will be retrieved later using these IDs
+            ids_only = [{"id": id} for id in results]
+            return str(ids_only)
+        
+        except Exception as e:
+            logger.exception("Vector search tool failed with error: %s", str(e))
+            raise RuntimeError(f"Vector search failed: {str(e)}") from e
 
     def _run(
         self, 

@@ -46,18 +46,22 @@ class Chatbot:
 
     @observe(name="chatbot.run")
     async def run(self, request: UserRequest) -> ChatbotResponse:
-        request_id = str(uuid4())
-        state = AgentState(messages=self._user_request_to_messages(request))
-        result_state_dict = await self.graph.ainvoke(
-            state,
-            config={"configurable": {"thread_id": request_id}},
-        )
-        response = self._get_response_from_state(result_state_dict)
-        self.langfuse_client.update_current_trace(
-            input=request.query,
-            output=response.answer,
-            metadata={
-                "state": result_state_dict,
-            }
-        )
-        return response
+        try:
+            request_id = str(uuid4())
+            state = AgentState(messages=self._user_request_to_messages(request))
+            result_state_dict = await self.graph.ainvoke(
+                state,
+                config={"configurable": {"thread_id": request_id}},
+            )
+            response = self._get_response_from_state(result_state_dict)
+            self.langfuse_client.update_current_trace(
+                input=request.query,
+                output=response.answer,
+                metadata={
+                    "state": result_state_dict,
+                }
+            )
+            return response
+        except Exception as e:
+            logger.exception("Chatbot execution failed: %s", str(e))
+            raise

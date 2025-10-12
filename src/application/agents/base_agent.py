@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, AIMessage, ToolMessage
 from src.application.models.base_agent_models import BaseAgentInput, BaseAgentOutput
 from src.application.llm.llm_factory import get_chat_model
-from langfuse import observe
+from src.settings.app_settings import get_settings
 
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,11 @@ class BaseAgent(ABC):
         return None
 
     def _create_prompt_template(self) -> ChatPromptTemplate:
-        system_prompt = self.get_system_prompt()
+        try:
+            system_prompt = self.get_system_prompt()
+        except Exception as e:
+            logger.error(f"Error getting system prompt for {self.name}: {e}")
+            raise ValueError(f"Error getting system prompt for {self.name}: {e}")
 
         # Класс для создания динамического промпта
         # Каждый раз, когда вызывается цепочка, промпт будет создаваться заново с новыми значениями плейсхолдеров, переданными через входной AgentState
@@ -126,7 +130,7 @@ class BaseAgent(ABC):
     
     def get_system_prompt(self) -> str:
         """Загружает промпт из файла"""
-        prompt_path = f"src/application/prompts/{self.name}_prompt.txt"
+        prompt_path = f"{get_settings().PROMPTS_PATH}/{self.name}_prompt.txt"
         with open(prompt_path, 'r', encoding='utf-8') as f:
             return f.read()
 
@@ -147,4 +151,18 @@ class BaseAgent(ABC):
     def _is_tool_call_message(self, message: BaseMessage) -> bool:
         """Проверяет, содержит ли сообщение запросы на вызов инструментов"""
         return isinstance(message, AIMessage) and hasattr(message, 'tool_calls') and bool(message.tool_calls)
+    
+    def _check_for_tool_errors(self, state: AgentState) -> None:
+        """Check if any tool execution failed and raise an error if so."""
+        from langchain_core.messages import ToolMessage
+        
+        messages = state.get("messages", [])
+        for message in reversed(messages):
+            if isinstance(message, ToolMessage):
+                # Check if this is an error message
+                if message.status == "error":
+                    logger.error("Tool execution failed: %s", message.content)
+                    raise RuntimeError(f"Tool '{message.name}' failed: {message.content}")
+                # Stop checking after we find the first ToolMessage (most recent tool call)
+                break
         
