@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from src.settings.app_settings import get_settings
 from src.api.routers.query import router as query_router
+from src.api.routers.chat import router as chat_router
 from src.infrastructure.db.postgres_utils import DatabaseManager
 
 
@@ -43,6 +44,7 @@ async def health() -> dict[str, Any]:
 
 
 app.include_router(query_router, prefix="/api")
+app.include_router(chat_router, prefix="/api")
 
 if __name__ == "__main__":
     import uvicorn

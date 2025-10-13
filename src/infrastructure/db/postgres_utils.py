@@ -91,6 +91,8 @@ class DatabaseManager:
     async def ensure_tables_exist(self) -> None:
         """Ensure all SQLModel tables are created in the database."""
         from sqlmodel import SQLModel
+        # Import all entities to register them with SQLModel
+        import src.domain.entities.db
         
         logger.info("Ensuring database tables exist")
         try:
