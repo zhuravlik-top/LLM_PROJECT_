@@ -3,32 +3,27 @@
 import logging
 from typing import List
 from langchain.tools import BaseTool
-from pydantic import ValidationError
-from json import JSONDecodeError
 from src.application.models.agent_state import AgentState
 from src.application.agents.base_agent import BaseAgent
-from src.application.models.query_agent_models import QueryAgentOutput, QueryAgentOutputIds
-from src.domain.entities.db.job_posting import JobPosting
+from src.application.models.query_agent_models import QueryAgentOutput
 from src.settings.app_settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 
 class QueryAgent(BaseAgent):
-    """Agent that answers user queries about job postings using vector search."""
+    """Agent that answers user queries about job postings and formats responses."""
     def __init__(self, tools: List[BaseTool]):
-        
-
         super().__init__(
             name="query_agent",
             tools=tools
         )
     
-    
     def _prepare_input(self, state: AgentState):
         return state
     
     async def _handle_output(self, result, state: AgentState) -> AgentState:
+        """Handle agent output - either tool calls or final formatted response."""
         # If the result contains tool calls, the agent is not done yet
         # Return state as-is and let the workflow execute the tools
         if self._is_tool_call_message(result):
@@ -38,28 +33,12 @@ class QueryAgent(BaseAgent):
         # Check if the last tool execution resulted in an error
         self._check_for_tool_errors(state)
 
-        # Now we have the final answer, parse it
-        try:
-            logger.info("QueryAgent output: %s", result.content)
-            job_postings_ids = QueryAgentOutputIds.model_validate_json(result.content)
-            logger.info("Job postings IDs: %s", job_postings_ids.ids)
-            job_postings = await self._get_job_postings_by_ids(job_postings_ids.ids, state)
-            logger.info("Retrieved %s job postings", len(job_postings))
-            formatted_result = QueryAgentOutput(retrieved_job_postings=job_postings)
-        except (ValidationError, JSONDecodeError) as e:
-            logger.error("QueryAgent output is not valid: %s", e)
-            raise ValueError(f"QueryAgent output is not valid: {e}")
-
+        # Now we have the final answer - store it as the formatted response
+        logger.info("QueryAgent generated final response (%d chars)", len(result.content))
+        logger.debug("Response preview: %s", result.content[:200])
+        
+        # Store the formatted answer in the state
+        formatted_result = QueryAgentOutput(formatted_answer=result.content)
         state["query_agent_output"] = formatted_result
+        
         return state
-
-    async def _get_job_postings_by_ids(self, ids: List[int], state: AgentState) -> List[JobPosting]:
-        """Retrieve full job postings from database by their IDs."""
-        from src.infrastructure.db.postgres_utils import db_manager
-        from src.infrastructure.db.repositories.job_posting_repo import JobPostingRepository
-        
-        async with db_manager.get_uow() as uow:
-            repo = JobPostingRepository(uow.session)  # type: ignore[arg-type]
-            job_postings = await repo.get_by_ids(ids)
-        
-        return job_postings

@@ -46,13 +46,13 @@ class Chatbot:
             
             return langchain_messages
     
-    async def _save_messages(self, chat_id: int, user_query: str, assistant_response: ChatbotResponse) -> None:
+    async def _save_messages(self, chat_id: int, user_query: str, assistant_response: str) -> None:
         """Save user query and assistant response to the database."""
         async with self.db_manager.get_uow() as uow:
             message_repo = ChatMessageRepository(uow.session)
             chat_repo = ChatRepository(uow.session)
             
-            # Add user message and assistant response with full response data
+            # Add user message and assistant response
             message_entities = [
                 ChatMessage(
                     chat_id=chat_id, 
@@ -63,8 +63,8 @@ class Chatbot:
                 ChatMessage(
                     chat_id=chat_id, 
                     role="assistant", 
-                    content=assistant_response.answer,
-                    response_data={"job_postings": [jp.model_dump() for jp in assistant_response.job_postings]}
+                    content=assistant_response,
+                    response_data=None
                 )
             ]
             await message_repo.upsert(message_entities)
@@ -81,7 +81,8 @@ class Chatbot:
         """Combine chat history with current user request."""
         return history + [HumanMessage(content=request.query)]
 
-    def _get_response_from_state(self, state: AgentState) -> ChatbotResponse:
+    def _get_response_from_state(self, state: AgentState) -> str:
+        """Extract the formatted answer from the final agent state."""
         logger.info("[Chatbot] Starting _get_response_from_state")
         logger.info("[Chatbot] State keys: %s", list(state.keys()))
         
@@ -91,45 +92,21 @@ class Chatbot:
         
         if moderation_output and not moderation_output.is_relevant:
             logger.info("[Chatbot] Query was filtered by moderation: %s", moderation_output.reason)
-            return ChatbotResponse(
-                answer=f"Irrelevant query. {moderation_output.reason}",
-                job_postings=[]
-            )
+            return f"I apologize, but your query doesn't seem to be related to job search. {moderation_output.reason}"
         
-        # Get job postings from query agent
+        # Get formatted answer from query agent
         query_agent_output = state.get("query_agent_output")
         logger.info("[Chatbot] query_agent_output exists: %s", query_agent_output is not None)
         
         if not query_agent_output:
             logger.error("[Chatbot] No query_agent_output found in state")
-            return ChatbotResponse(
-                answer="Failed to process your request.",
-                job_postings=[]
-            )
+            return "I apologize, but I couldn't process your request. Please try again."
         
-        logger.info("[Chatbot] Retrieved %d job postings from query agent", 
-                   len(query_agent_output.retrieved_job_postings) if query_agent_output.retrieved_job_postings else 0)
+        logger.info("[Chatbot] Using formatted answer from query agent")
+        answer = query_agent_output.formatted_answer
+        logger.info("[Chatbot] Answer length: %d chars", len(answer))
         
-        # Get formatted answer from writer agent
-        writer_agent_output = state.get("writer_agent_output")
-        logger.info("[Chatbot] writer_agent_output exists: %s", writer_agent_output is not None)
-        
-        if not writer_agent_output:
-            # Fallback if writer agent didn't run or failed
-            logger.warning("[Chatbot] No writer_agent_output found in state - using fallback message")
-            logger.warning("[Chatbot] Available state keys: %s", list(state.keys()))
-            answer = "Your request was processed successfully, but the response formatting failed."
-        else:
-            logger.info("[Chatbot] Using formatted answer from writer agent")
-            answer = writer_agent_output.formatted_answer
-        
-        job_postings = query_agent_output.retrieved_job_postings
-        logger.info("[Chatbot] Returning response with %d job postings", len(job_postings) if job_postings else 0)
-        
-        return ChatbotResponse(
-            answer=answer,
-            job_postings=job_postings
-        )
+        return answer
 
     @observe(name="chatbot.run")
     async def run(self, request: UserRequest) -> ChatbotResponse:
@@ -159,27 +136,33 @@ class Chatbot:
             logger.info("[Chatbot] Result state keys: %s", list(result_state_dict.keys()))
             
             # Get response
-            response = self._get_response_from_state(result_state_dict)
-            logger.info("[Chatbot] Response created with answer length: %d chars", len(response.answer))
+            answer = self._get_response_from_state(result_state_dict)
+            logger.info("[Chatbot] Response created with answer length: %d chars", len(answer))
             
             # Save messages to database
             await self._save_messages(
                 chat_id=request.chat_id,
                 user_query=request.query,
-                assistant_response=response
+                assistant_response=answer
             )
             logger.info("[Chatbot] Messages saved to database")
             
             # Update langfuse trace
             self.langfuse_client.update_current_trace(
                 input=request.query,
-                output=response.answer,
+                output=answer,
                 metadata={
                     "chat_id": request.chat_id,
                     "state": result_state_dict,
                 }
             )
             logger.info("[Chatbot] Langfuse trace updated")
+            
+            # Create response object for API
+            response = ChatbotResponse(
+                answer=answer,
+                job_postings=[]
+            )
             
             logger.info("[Chatbot] Chatbot.run completed successfully")
             return response

@@ -33,6 +33,34 @@ class TestVectorSearchTool:
         # Create tool
         tool = VectorSearchTool()
         
+        # Create sample job postings
+        sample_job_postings = [
+            JobPosting(
+                id=123,
+                url="https://example.com/job1",
+                title="Python Developer",
+                description="We need a Python developer",
+                company="ACME Corp",
+                location_city="Berlin",
+                location_country="Germany",
+                salary_min=3000,
+                salary_max=5000,
+                salary_currency="USD"
+            ),
+            JobPosting(
+                id=456,
+                url="https://example.com/job2",
+                title="Senior Python Developer",
+                description="Senior position",
+                company="Tech Inc",
+                location_city="Warsaw",
+                location_country="Poland",
+                salary_min=4000,
+                salary_max=6000,
+                salary_currency="EUR"
+            )
+        ]
+        
         # Mock dependencies
         with patch('src.application.tools.job_posting_vector_search_tool.get_settings') as mock_settings, \
              patch('src.application.tools.job_posting_vector_search_tool.get_embeddings_model') as mock_embed_model, \
@@ -53,6 +81,7 @@ class TestVectorSearchTool:
             mock_uow = AsyncMock()
             mock_repo = Mock(spec=JobPostingRepository)
             mock_repo.vector_search = AsyncMock(return_value=sample_job_posting_ids)
+            mock_repo.get_by_ids = AsyncMock(return_value=sample_job_postings)
             
             mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
             mock_uow.__aexit__ = AsyncMock()
@@ -65,11 +94,13 @@ class TestVectorSearchTool:
                 # Act
                 result = await tool._arun(query="python developer")
             
-            # Assert
+            # Assert - tool now returns full job posting data as JSON
             assert "123" in result
             assert "456" in result
-            assert "789" in result
+            assert "Python Developer" in result
+            assert "ACME Corp" in result
             mock_repo.vector_search.assert_called_once()
+            mock_repo.get_by_ids.assert_called_once_with(sample_job_posting_ids)
     
     @pytest.mark.asyncio
     async def test_vector_search_empty_results(self):
@@ -95,6 +126,7 @@ class TestVectorSearchTool:
             mock_uow = AsyncMock()
             mock_repo = Mock(spec=JobPostingRepository)
             mock_repo.vector_search = AsyncMock(return_value=[])
+            mock_repo.get_by_ids = AsyncMock(return_value=[])
             
             mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
             mock_uow.__aexit__ = AsyncMock()

@@ -42,7 +42,7 @@ class JobPostingVectorSearchTool(BaseTool):
         query: str, 
         **kwargs
     ) -> str:
-        """Execute vector search and return matching `JobPosting` objects."""
+        """Execute vector search and return matching job postings with all fields except description."""
         try:
             logger.info("Vector search tool called with query: %s", query)
 
@@ -59,18 +59,21 @@ class JobPostingVectorSearchTool(BaseTool):
                 
             async with db_manager.get_uow() as uow:
                 repo = JobPostingRepository(uow.session)  # type: ignore[arg-type]
-                results = await repo.vector_search(
+                job_posting_ids = await repo.vector_search(
                     query_vector=query_vector,
                     limit=settings.LIMIT,
                     similarity_threshold=settings.SIMILARITY_THRESHOLD,
                 )
+                
+                # Get full job postings by IDs
+                job_postings = await repo.get_by_ids(job_posting_ids)
             
-            logger.info("Vector search completed, found %s results", len(results))
+            logger.info("Vector search completed, found %s results", len(job_postings))
 
-            # Return only IDs to the LLM - this makes it easier for the model to follow prompt instructions
-            # The full job posting data will be retrieved later using these IDs
-            ids_only = [{"id": id} for id in results]
-            return str(ids_only)
+            # Return all meaningful fields except description and embedding
+            import json
+            job_postings_data = [jp.model_dump(exclude={'embedding', 'description'}) for jp in job_postings]
+            return json.dumps(job_postings_data, ensure_ascii=False)
         
         except Exception as e:
             logger.exception("Vector search tool failed with error: %s", str(e))

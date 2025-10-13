@@ -125,10 +125,20 @@ async def test_query_agent_tool_call_request(mock_llm, mock_tool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_query_agent_final_answer_with_ids(mock_llm, mock_tool, sample_job_postings) -> None:
-    """Test that query agent correctly processes final answer with job IDs."""
-    # Mock the final response from LLM with job IDs
-    mock_ai_message = AIMessage(content='{"ids": [1, 2]}')
+async def test_query_agent_final_answer_formatted(mock_llm, mock_tool) -> None:
+    """Test that query agent correctly generates formatted answer."""
+    # Mock the final response from LLM with formatted answer
+    formatted_response = """I found 2 job postings that match your search.
+
+## 1. Python Developer at ACME Corp
+- Location: Berlin, Germany
+- Salary: 3000-5000 USD
+
+## 2. Data Scientist at Tech Inc
+- Location: Warsaw, Poland
+- Salary: 4000-6000 EUR"""
+    
+    mock_ai_message = AIMessage(content=formatted_response)
     
     with patch('src.application.agents.base_agent.get_chat_model', return_value=mock_llm):
         # Setup mock chain
@@ -136,50 +146,35 @@ async def test_query_agent_final_answer_with_ids(mock_llm, mock_tool, sample_job
         mock_chain.ainvoke = AsyncMock(return_value=mock_ai_message)
         
         with patch.object(QueryAgent, '_create_runnable_chain', return_value=mock_chain):
-            # Mock database access
-            with patch('src.infrastructure.db.postgres_utils.db_manager') as mock_db_manager:
-                mock_uow = AsyncMock()
-                mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
-                mock_uow.__aexit__ = AsyncMock()
-                mock_uow.session = Mock()
-                mock_db_manager.get_uow = Mock(return_value=mock_uow)
-                
-                with patch('src.infrastructure.db.repositories.job_posting_repo.JobPostingRepository') as MockRepo:
-                    mock_repo = Mock()
-                    mock_repo.get_by_ids = AsyncMock(return_value=sample_job_postings)
-                    MockRepo.return_value = mock_repo
-                    
-                    query_agent = QueryAgent(tools=[mock_tool])
-                    
-                    # Arrange - state after tool execution
-                    state = AgentState(
-                        messages=[
-                            HumanMessage(content="Find Python developer jobs"),
-                            AIMessage(content="", tool_calls=[{"name": "vector_search", "args": {"query": "python"}, "id": "call_1"}]),
-                            ToolMessage(content="[1, 2]", tool_call_id="call_1", name="vector_search")
-                        ]
-                    )
-                    
-                    # Act
-                    result_state = await query_agent(state)
-                    
-                    # Assert
-                    assert "query_agent_output" in result_state
-                    query_output = result_state["query_agent_output"]
-                    assert isinstance(query_output, QueryAgentOutput)
-                    assert len(query_output.retrieved_job_postings) == 2
-                    assert query_output.retrieved_job_postings[0].title == "Python Developer"
-                    assert query_output.retrieved_job_postings[1].title == "Data Scientist"
-                    
-                    # Verify database was called with correct IDs
-                    mock_repo.get_by_ids.assert_called_once_with([1, 2])
+            query_agent = QueryAgent(tools=[mock_tool])
+            
+            # Arrange - state after tool execution
+            state = AgentState(
+                messages=[
+                    HumanMessage(content="Find Python developer jobs"),
+                    AIMessage(content="", tool_calls=[{"name": "vector_search", "args": {"query": "python"}, "id": "call_1"}]),
+                    ToolMessage(content='[{"id": 1, "title": "Python Developer"}, {"id": 2, "title": "Data Scientist"}]', tool_call_id="call_1", name="vector_search")
+                ]
+            )
+            
+            # Act
+            result_state = await query_agent(state)
+            
+            # Assert
+            assert "query_agent_output" in result_state
+            query_output = result_state["query_agent_output"]
+            assert isinstance(query_output, QueryAgentOutput)
+            assert hasattr(query_output, 'formatted_answer')
+            assert query_output.formatted_answer == formatted_response
+            assert "Python Developer" in query_output.formatted_answer
+            assert "Data Scientist" in query_output.formatted_answer
 
 
 @pytest.mark.asyncio
 async def test_query_agent_empty_results(mock_llm, mock_tool) -> None:
     """Test that query agent handles empty results correctly."""
-    # Mock the final response with empty IDs list
-    mock_ai_message = AIMessage(content='{"ids": []}')
+    # Mock the final response with a message about no results
+    mock_ai_message = AIMessage(content="I couldn't find any Golang developer jobs matching your criteria. Try broadening your search or checking back later.")
     
     with patch('src.application.agents.base_agent.get_chat_model', return_value=mock_llm):
         # Setup mock chain
@@ -187,44 +182,66 @@ async def test_query_agent_empty_results(mock_llm, mock_tool) -> None:
         mock_chain.ainvoke = AsyncMock(return_value=mock_ai_message)
         
         with patch.object(QueryAgent, '_create_runnable_chain', return_value=mock_chain):
-            # Mock database access
-            with patch('src.infrastructure.db.postgres_utils.db_manager') as mock_db_manager:
-                mock_uow = AsyncMock()
-                mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
-                mock_uow.__aexit__ = AsyncMock()
-                mock_uow.session = Mock()
-                mock_db_manager.get_uow = Mock(return_value=mock_uow)
-                
-                with patch('src.infrastructure.db.repositories.job_posting_repo.JobPostingRepository') as MockRepo:
-                    mock_repo = Mock()
-                    mock_repo.get_by_ids = AsyncMock(return_value=[])
-                    MockRepo.return_value = mock_repo
-                    
-                    query_agent = QueryAgent(tools=[mock_tool])
-                    
-                    # Arrange
-                    state = AgentState(
-                        messages=[
-                            HumanMessage(content="Find Golang developer jobs"),
-                            ToolMessage(content="[]", tool_call_id="call_1", name="vector_search")
-                        ]
-                    )
-                    
-                    # Act
-                    result_state = await query_agent(state)
-                    
-                    # Assert
-                    assert "query_agent_output" in result_state
-                    query_output = result_state["query_agent_output"]
-                    assert isinstance(query_output, QueryAgentOutput)
-                    assert len(query_output.retrieved_job_postings) == 0
+            query_agent = QueryAgent(tools=[mock_tool])
+            
+            # Arrange
+            state = AgentState(
+                messages=[
+                    HumanMessage(content="Find Golang developer jobs"),
+                    ToolMessage(content="[]", tool_call_id="call_1", name="vector_search")
+                ]
+            )
+            
+            # Act
+            result_state = await query_agent(state)
+            
+            # Assert
+            assert "query_agent_output" in result_state
+            query_output = result_state["query_agent_output"]
+            assert isinstance(query_output, QueryAgentOutput)
+            assert hasattr(query_output, 'formatted_answer')
+            assert "couldn't find" in query_output.formatted_answer.lower() or "no" in query_output.formatted_answer.lower()
 
 
 @pytest.mark.asyncio
-async def test_query_agent_invalid_json_response(mock_llm, mock_tool) -> None:
-    """Test that query agent raises error for invalid JSON response."""
-    # Mock the final response with invalid JSON
-    mock_ai_message = AIMessage(content='not valid json')
+async def test_query_agent_direct_response_without_tool(mock_llm, mock_tool) -> None:
+    """Test that query agent can respond directly without calling tools."""
+    # Mock a response to a general question that doesn't require tool usage
+    mock_ai_message = AIMessage(content="A data scientist is a professional who uses statistical analysis and machine learning to extract insights from data.")
+    
+    with patch('src.application.agents.base_agent.get_chat_model', return_value=mock_llm):
+        # Setup mock chain
+        mock_chain = AsyncMock()
+        mock_chain.ainvoke = AsyncMock(return_value=mock_ai_message)
+        
+        with patch.object(QueryAgent, '_create_runnable_chain', return_value=mock_chain):
+            query_agent = QueryAgent(tools=[mock_tool])
+            
+            # Arrange - No tool messages, direct response
+            state = AgentState(
+                messages=[
+                    HumanMessage(content="What is a data scientist?")
+                ]
+            )
+            
+            # Act
+            result_state = await query_agent(state)
+            
+            # Assert
+            assert "query_agent_output" in result_state
+            query_output = result_state["query_agent_output"]
+            assert isinstance(query_output, QueryAgentOutput)
+            assert hasattr(query_output, 'formatted_answer')
+            assert "data scientist" in query_output.formatted_answer.lower()
+            assert len(query_output.formatted_answer) > 0
+
+
+@pytest.mark.asyncio
+async def test_query_agent_output_structure(mock_llm, mock_tool) -> None:
+    """Test that query agent returns properly structured output."""
+    # Mock the final response with formatted answer
+    formatted_answer = "I found 2 job postings for you."
+    mock_ai_message = AIMessage(content=formatted_answer)
     
     with patch('src.application.agents.base_agent.get_chat_model', return_value=mock_llm):
         # Setup mock chain
@@ -238,20 +255,28 @@ async def test_query_agent_invalid_json_response(mock_llm, mock_tool) -> None:
             state = AgentState(
                 messages=[
                     HumanMessage(content="Find jobs"),
-                    ToolMessage(content="[1, 2, 3]", tool_call_id="call_1", name="vector_search")
+                    ToolMessage(content='[{"id": 1, "title": "Python Developer"}, {"id": 2, "title": "Data Scientist"}]', tool_call_id="call_1", name="vector_search")
                 ]
             )
             
-            # Act & Assert
-            with pytest.raises(ValueError, match="QueryAgent output is not valid"):
-                await query_agent(state)
+            # Act
+            result_state = await query_agent(state)
+            
+            # Assert
+            assert "query_agent_output" in result_state
+            query_output = result_state["query_agent_output"]
+            assert isinstance(query_output, QueryAgentOutput)
+            assert hasattr(query_output, 'formatted_answer')
+            assert isinstance(query_output.formatted_answer, str)
+            assert len(query_output.formatted_answer) > 0
 
 
 @pytest.mark.asyncio
-async def test_query_agent_output_structure(mock_llm, mock_tool, sample_job_postings) -> None:
-    """Test that query agent returns properly structured output."""
-    # Mock the final response
-    mock_ai_message = AIMessage(content='{"ids": [1, 2]}')
+async def test_query_agent_followup_without_tool_call(mock_llm, mock_tool) -> None:
+    """Test that query agent doesn't call tool for follow-up questions about existing results."""
+    # Mock response that filters from existing tool results
+    filtered_response = "I found 2 positions that require Docker:\n\n### 1. Senior Backend Developer\n- Skills: Python, Docker, Kubernetes"
+    mock_ai_message = AIMessage(content=filtered_response)
     
     with patch('src.application.agents.base_agent.get_chat_model', return_value=mock_llm):
         # Setup mock chain
@@ -259,47 +284,32 @@ async def test_query_agent_output_structure(mock_llm, mock_tool, sample_job_post
         mock_chain.ainvoke = AsyncMock(return_value=mock_ai_message)
         
         with patch.object(QueryAgent, '_create_runnable_chain', return_value=mock_chain):
-            # Mock database access
-            with patch('src.infrastructure.db.postgres_utils.db_manager') as mock_db_manager:
-                mock_uow = AsyncMock()
-                mock_uow.__aenter__ = AsyncMock(return_value=mock_uow)
-                mock_uow.__aexit__ = AsyncMock()
-                mock_uow.session = Mock()
-                mock_db_manager.get_uow = Mock(return_value=mock_uow)
-                
-                with patch('src.infrastructure.db.repositories.job_posting_repo.JobPostingRepository') as MockRepo:
-                    mock_repo = Mock()
-                    mock_repo.get_by_ids = AsyncMock(return_value=sample_job_postings)
-                    MockRepo.return_value = mock_repo
-                    
-                    query_agent = QueryAgent(tools=[mock_tool])
-                    
-                    # Arrange
-                    state = AgentState(
-                        messages=[
-                            HumanMessage(content="Find jobs"),
-                            ToolMessage(content="[1, 2]", tool_call_id="call_1", name="vector_search")
-                        ]
-                    )
-                    
-                    # Act
-                    result_state = await query_agent(state)
-                    
-                    # Assert
-                    assert "query_agent_output" in result_state
-                    query_output = result_state["query_agent_output"]
-                    assert isinstance(query_output, QueryAgentOutput)
-                    assert hasattr(query_output, 'retrieved_job_postings')
-                    assert isinstance(query_output.retrieved_job_postings, list)
-                    assert all(isinstance(jp, JobPosting) for jp in query_output.retrieved_job_postings)
-                    
-                    # Verify job posting structure
-                    for job_posting in query_output.retrieved_job_postings:
-                        assert hasattr(job_posting, 'id')
-                        assert hasattr(job_posting, 'title')
-                        assert hasattr(job_posting, 'description')
-                        assert hasattr(job_posting, 'company')
-                        assert hasattr(job_posting, 'salary_min')
-                        assert hasattr(job_posting, 'salary_max')
-                        assert hasattr(job_posting, 'specializations')
+            query_agent = QueryAgent(tools=[mock_tool])
+            
+            # Arrange - state with previous tool results and follow-up question
+            job_postings_json = '[{"id": 1, "title": "Senior Backend Developer", "requirements_technical": ["Python", "Docker", "Kubernetes"]}, {"id": 2, "title": "Backend Engineer", "requirements_technical": ["Python", "Docker", "Redis"]}, {"id": 3, "title": "Full Stack Developer", "requirements_technical": ["Python", "React", "PostgreSQL"]}]'
+            
+            state = AgentState(
+                messages=[
+                    HumanMessage(content="Find data science jobs"),
+                    AIMessage(content="", tool_calls=[{"name": "vector_search", "args": {"query": "data science"}, "id": "call_1"}]),
+                    ToolMessage(content=job_postings_json, tool_call_id="call_1", name="vector_search"),
+                    AIMessage(content="I found 3 positions..."),
+                    HumanMessage(content="Which of those require Docker?")  # Follow-up question
+                ]
+            )
+            
+            # Act
+            result_state = await query_agent(state)
+            
+            # Assert - should respond without tool call
+            assert "query_agent_output" in result_state
+            query_output = result_state["query_agent_output"]
+            assert isinstance(query_output, QueryAgentOutput)
+            assert "Docker" in query_output.formatted_answer
+            
+            # Verify no tool call was made (check the last message isn't requesting tools)
+            last_message = result_state["messages"][-1]
+            assert isinstance(last_message, AIMessage)
+            assert not hasattr(last_message, 'tool_calls') or len(getattr(last_message, 'tool_calls', [])) == 0
 
