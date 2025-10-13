@@ -48,8 +48,9 @@ class JobPostingVectorSearchTool(BaseTool):
 
             settings = get_settings()
             embedding_model = get_embeddings_model(settings.EMBEDDINGS_PROVIDER, settings.EMBEDDINGS_MODEL)
-                
-            query_vector = embedding_model.embed_query(query)
+
+            # Generate query embedding asynchronously to avoid blocking
+            query_vector = await embedding_model.aembed_query(query)
             logger.info("Query embedding generated, dimension: %s", len(query_vector))
             
             # Perform vector search within a UnitOfWork so session/transaction is scoped

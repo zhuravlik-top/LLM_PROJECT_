@@ -47,7 +47,7 @@ class TestVectorSearchTool:
             mock_settings.return_value = mock_settings_instance
             
             mock_embeddings = Mock()
-            mock_embeddings.embed_query = Mock(return_value=[0.2] * 1536)
+            mock_embeddings.aembed_query = AsyncMock(return_value=[0.2] * 1536)
             mock_embed_model.return_value = mock_embeddings
             
             mock_uow = AsyncMock()
@@ -89,7 +89,7 @@ class TestVectorSearchTool:
             mock_settings.return_value = mock_settings_instance
             
             mock_embeddings = Mock()
-            mock_embeddings.embed_query = Mock(return_value=[0.2] * 1536)
+            mock_embeddings.aembed_query = AsyncMock(return_value=[0.2] * 1536)
             mock_embed_model.return_value = mock_embeddings
             
             mock_uow = AsyncMock()

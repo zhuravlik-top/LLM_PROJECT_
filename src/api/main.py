@@ -38,7 +38,7 @@ app: FastAPI = FastAPI(
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+async def health() -> dict[str, Any]:
     return {"status": "ok", "version": get_settings().VERSION}
 
 
