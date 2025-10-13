@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import List, Optional
 
@@ -40,8 +41,14 @@ class IngestionPipeline:
         )
         logger.info("Initialized IngestionPipeline with embeddings provider: %s", settings.EMBEDDINGS_PROVIDER)
 
-    async def run(self, limit: Optional[int] = None) -> List[JobPosting]:
-        """Run ingestion. Returns number of processed postings."""
+    async def run(self, limit: Optional[int] = None, max_parallel_jobs: int = 5) -> List[JobPosting]:
+        """
+        Run ingestion. Returns processed postings.
+        
+        Args:
+            limit: Maximum number of unprocessed postings to fetch
+            max_parallel_jobs: Maximum number of concurrent processing jobs
+        """
         # Ensure database tables exist before processing
         await db_manager.ensure_tables_exist()
         
@@ -58,25 +65,35 @@ class IngestionPipeline:
                 logger.warning("No unprocessed scrapped postings with non-empty description found")
                 return []
 
-            for sp in scrapped:
-                logger.info("Parsing description for %s - %s...", sp.id, sp.description[:100])
-                parsed = await self._parse_description(sp.description or "")
-                logger.info("Parsed description for %s: %s", sp.id, parsed)
-                
-                # Generate embedding for the description
-                logger.info("Generating embedding for job posting %s", sp.id)
-                embedding = await self._generate_embedding(sp.description or "")
-                logger.info("Embedding generated for %s, dimension: %s", sp.id, len(embedding))
-                
-                to_upsert.append(self._build_job_posting(sp, parsed, embedding))
+            # Process all scrapped postings in parallel with semaphore to control concurrency
+            semaphore = asyncio.Semaphore(max_parallel_jobs)
+            
+            async def _process_single(sp: ScrappedJobPosting) -> JobPosting:
+                """Process a single scrapped posting with semaphore control."""
+                async with semaphore:
+                    logger.info("Parsing description for %s - %s...", sp.id, (sp.description or "")[:100])
+                    
+                    # Run parsing and embedding in parallel for this posting
+                    parsed, embedding = await asyncio.gather(
+                        self._parse_description(sp.description or ""),
+                        self._generate_embedding(sp.description or ""),
+                    )
+                    
+                    logger.info("Processed %s (parsed + embedded)", sp.id)
+                    return self._build_job_posting(sp, parsed, embedding)
+            
+            # Process all postings in parallel (limited by semaphore)
+            logger.info("Processing %s postings with max %d parallel jobs", len(scrapped), max_parallel_jobs)
+            to_upsert = await asyncio.gather(*[_process_single(sp) for sp in scrapped])
+            logger.info("Completed processing all %s postings", len(to_upsert))
 
             # Upsert in bulk by unique 'url'
             await job_repo.upsert(to_upsert, unique_fields=["url"]) 
             
-            # Mark all processed scrapped postings as processed
+            # Mark all processed scrapped postings as processed in bulk
             for sp in scrapped:
                 sp.is_processed = True
-                await scrapped_repo.upsert(sp, unique_fields=["id"])
+            await scrapped_repo.upsert(scrapped, unique_fields=["id"])  # type: ignore[arg-type]
             
             await uow.commit()
             logger.info("Successfully processed and marked %s job postings", len(scrapped))
