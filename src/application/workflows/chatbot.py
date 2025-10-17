@@ -7,7 +7,7 @@ from src.domain.entities.internal.user_request import UserRequest
 from src.domain.entities.internal.chatbot_response import ChatbotResponse
 from src.application.models.agent_state import AgentState
 from uuid import uuid4
-from src.infrastructure.langfuse.langfuse_utils import get_langfuse_client
+# from src.infrastructure.langfuse.langfuse_utils import get_langfuse_client
 from langfuse import observe
 from src.infrastructure.db.postgres_utils import DatabaseManager
 from src.infrastructure.db.repositories.chat_repo import ChatRepository
@@ -21,7 +21,7 @@ class Chatbot:
     def __init__(self, graph: CompiledStateGraph, db_manager: DatabaseManager):
         self.graph = graph
         self.db_manager = db_manager
-        self.langfuse_client = get_langfuse_client()
+        # self.langfuse_client = get_langfuse_client()
 
     async def _validate_chat_exists(self, chat_id: int) -> None:
         """Validate that the chat exists in the database."""
@@ -81,7 +81,7 @@ class Chatbot:
         """Combine chat history with current user request."""
         return history + [HumanMessage(content=request.query)]
 
-    def _get_response_from_state(self, state: AgentState) -> str:
+    def _get_response_from_state(self, state: AgentState) -> ChatbotResponse:
         """Extract the formatted answer from the final agent state."""
         logger.info("[Chatbot] Starting _get_response_from_state")
         logger.info("[Chatbot] State keys: %s", list(state.keys()))
@@ -95,18 +95,20 @@ class Chatbot:
             return f"I apologize, but your query doesn't seem to be related to job search. {moderation_output.reason}"
         
         # Get formatted answer from query agent
-        query_agent_output = state.get("query_agent_output")
-        logger.info("[Chatbot] query_agent_output exists: %s", query_agent_output is not None)
+        sql_agent_output = state.get("sql_agent_output")
+        logger.info("[Chatbot] sql_agent_output exists: %s", sql_agent_output is not None)
         
-        if not query_agent_output:
-            logger.error("[Chatbot] No query_agent_output found in state")
+        if not sql_agent_output:
+            logger.error("[Chatbot] No sql_agent_output found in state")
             return "I apologize, but I couldn't process your request. Please try again."
         
         logger.info("[Chatbot] Using formatted answer from query agent")
-        answer = query_agent_output.formatted_answer
-        logger.info("[Chatbot] Answer length: %d chars", len(answer))
+        chatbot_response = ChatbotResponse(
+            answer=sql_agent_output.result,
+            data=sql_agent_output.returned_rows
+        )
         
-        return answer
+        return chatbot_response
 
     @observe(name="chatbot.run")
     async def run(self, request: UserRequest) -> ChatbotResponse:
@@ -130,42 +132,39 @@ class Chatbot:
             logger.info("[Chatbot] Starting graph execution")
             result_state_dict = await self.graph.ainvoke(
                 state,
-                config={"configurable": {"thread_id": str(request.chat_id)}},
+                config={
+                    "configurable": {"thread_id": str(request.chat_id)},
+                    # "recursion_limit": 3
+                },
             )
             logger.info("[Chatbot] Graph execution completed")
             logger.info("[Chatbot] Result state keys: %s", list(result_state_dict.keys()))
             
             # Get response
-            answer = self._get_response_from_state(result_state_dict)
-            logger.info("[Chatbot] Response created with answer length: %d chars", len(answer))
+            chatbot_response = self._get_response_from_state(result_state_dict)
+            logger.info("[Chatbot] Response created with answer length: %d chars", len(chatbot_response.answer))
             
             # Save messages to database
             await self._save_messages(
                 chat_id=request.chat_id,
                 user_query=request.query,
-                assistant_response=answer
+                assistant_response=chatbot_response.answer
             )
             logger.info("[Chatbot] Messages saved to database")
             
             # Update langfuse trace
-            self.langfuse_client.update_current_trace(
-                input=request.query,
-                output=answer,
-                metadata={
-                    "chat_id": request.chat_id,
-                    "state": result_state_dict,
-                }
-            )
-            logger.info("[Chatbot] Langfuse trace updated")
-            
-            # Create response object for API
-            response = ChatbotResponse(
-                answer=answer,
-                job_postings=[]
-            )
+            # self.langfuse_client.update_current_trace(
+            #     input=request.query,
+            #     output=answer,
+            #     metadata={
+            #         "chat_id": request.chat_id,
+            #         "state": result_state_dict,
+            #     }
+            # )
+            # logger.info("[Chatbot] Langfuse trace updated")
             
             logger.info("[Chatbot] Chatbot.run completed successfully")
-            return response
+            return chatbot_response
         except Exception as e:
             logger.exception("[Chatbot] Chatbot execution failed: %s", str(e))
             raise

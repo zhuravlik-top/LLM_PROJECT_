@@ -1,0 +1,39 @@
+# Tables
+- jobposting: main table with one row per job posting.
+
+# Columns (jobposting)
+- id (int, PK): unique identifier.
+- url (text): original job URL.
+- title (text): job title.
+- description (text): full job description text.
+- company (text): company name.
+- location_city (text, nullable): city.
+- location_state (text, nullable): state/region.
+- location_country (text, nullable): country.
+- embedding (vector[EMBEDDING_DIM], nullable): semantic embedding (not for filtering via SQL unless using vector ops).
+- salary_min (int, nullable): lower bound of salary.
+- salary_max (int, nullable): upper bound of salary.
+- salary_currency (text, nullable): salary currency code (e.g., 'USD', 'EUR').
+- primary_specialization (text, nullable): primary job specialization/category. Possible values:
+    - data scientist
+    - frontend developer
+    - python backend developer
+    - android developer
+    - ...
+- benefits (json, nullable): list of benefits.
+- responsibilities (json, nullable): list of responsibilities.
+- requirements_years_of_experience (int, nullable): required years of experience.
+- requirements_education_level (text, nullable): e.g., 'bachelor', 'master'.
+- requirements_education_field (text, nullable): e.g., 'computer science'.
+- requirements_technical (json, nullable): list of technical skills/keywords.
+- requirements_soft (json, nullable): list of soft skills.
+- requirements_other (json, nullable): miscellaneous requirements.
+- requirements_language (text, nullable): language requirement (e.g., 'English').
+- work_model (text, nullable): e.g., 'remote', 'hybrid', 'onsite'.
+- work_model_description (text, nullable): additional details about work model.
+
+# Query tips
+- Prefer projections over SELECT *; include id, title, company, key fields.
+- Use ILIKE for text filters; combine with AND/OR as needed.
+- Use LIMIT to cap results (default 10 if unspecified).
+- For JSON arrays, simple equality checks may not match; prefer ILIKE on description/title or specific text columns.

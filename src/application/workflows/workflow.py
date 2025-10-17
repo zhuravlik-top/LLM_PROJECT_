@@ -9,9 +9,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.embeddings import Embeddings
 
 from src.application.models.agent_state import AgentState
-from src.application.agents.query_agent import QueryAgent
+from src.application.agents.sql_agent import SQLAgent
+from src.application.agents.job_posting_agent import JobPostingAgent
+from src.application.tools.sql_tool import SQLTool
 from src.application.agents.moderation_agent import ModerationAgent
-from src.application.tools.job_posting_vector_search_tool import JobPostingVectorSearchTool
+from src.application.tools.job_posting_sql_query_tool import HybridSearchTool
 from src.settings.app_settings import get_settings
 from src.application.llm.llm_factory import get_chat_model, get_embeddings_model
 from langgraph.prebuilt import ToolNode
@@ -44,13 +46,13 @@ def get_compiled_graph() -> CompiledStateGraph:
         state_schema=AgentState
     )
 
-    tools = [JobPostingVectorSearchTool()]
+    tools = [SQLTool()]
 
     # Add agents
     graph.add_node("moderation_agent", ModerationAgent())
-    graph.add_node("query_agent", QueryAgent(tools=tools))
+    graph.add_node("sql_agent", JobPostingAgent())
 
-    # Tool execution node
+    # # Tool execution node
     graph.add_node("tools", ToolNode(tools=tools))
 
     # Wiring: START -> moderation -> (relevant?) -> query_agent -> (tools?) -> query_agent (loop until done) -> END
@@ -58,14 +60,14 @@ def get_compiled_graph() -> CompiledStateGraph:
     graph.add_conditional_edges(
         "moderation_agent", 
         _is_query_relevant, 
-        {True: "query_agent", False: END}
+        {True: "sql_agent", False: END}
     )
     graph.add_conditional_edges(
-        "query_agent", 
+        "sql_agent", 
         _needs_tool, 
         {True: "tools", False: END}
     )
-    graph.add_edge("tools", "query_agent")
+    graph.add_edge("tools", "sql_agent")
 
     compiled_graph = graph.compile(checkpointer=MemorySaver())
     

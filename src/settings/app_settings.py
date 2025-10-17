@@ -186,6 +186,22 @@ class AppSettings(BaseSettings):
         description="Override generation temperature for ParserAgent"
     )
 
+    # Per-agent overrides (optional) - SQLAgent
+    SQL_AGENT_LLM_PROVIDER: Optional[str] = Field(
+        default=None,
+        description="Override LLM provider for SQLAgent (openai, ollama)"
+    )
+    SQL_AGENT_LLM_MODEL: Optional[str] = Field(
+        default=None,
+        description="Override LLM model for SQLAgent"
+    )
+    SQL_AGENT_LLM_TEMPERATURE: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description="Override generation temperature for SQLAgent"
+    )
+
     # Ollama settings
     OLLAMA_BASE_URL: str = Field(
         default="http://localhost:11434",

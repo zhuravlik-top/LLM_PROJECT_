@@ -15,6 +15,12 @@ from sqlmodel import Session, create_engine
 
 logger = logging.getLogger(__name__)
 
+from src.infrastructure.db.schema_models import (
+    DatabaseSchema,
+    TableSchema,
+    ColumnSchema,
+)
+
 class UnitOfWork:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
@@ -102,6 +108,33 @@ class DatabaseManager:
         except Exception as exc:
             logger.exception("Failed to create database tables: %s", exc)
             raise
+
+    async def get_db_schema(self) -> DatabaseSchema:
+        """Return a compact Pydantic schema with only tables and columns."""
+        def _reflect_schema_compact(sync_conn) -> DatabaseSchema:
+            inspector = sqlalchemy.inspect(sync_conn)
+            tables: dict[str, TableSchema] = {}
+            for table_name in inspector.get_table_names():
+                columns_raw = inspector.get_columns(table_name)
+                columns = [
+                    ColumnSchema(
+                        name=str(col.get("name")),
+                        type=str(col.get("type")),
+                        nullable=bool(col.get("nullable")),
+                        default=(str(col.get("default")) if col.get("default") is not None else None),
+                        primary_key=False,  # keep minimal; primary key info omitted for compactness
+                    )
+                    for col in columns_raw
+                ]
+                tables[table_name] = TableSchema(
+                    columns=columns,
+                    foreign_keys=[],
+                    indexes=[],
+                )
+            return DatabaseSchema(tables=tables)
+
+        async with self.engine.begin() as conn:
+            return await conn.run_sync(_reflect_schema_compact)
 
 
 def _create_async_engine() -> AsyncEngine:

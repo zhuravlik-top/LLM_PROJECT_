@@ -89,10 +89,10 @@ class BaseAgent(ABC):
 
         return prompt | model
     
-    @abstractmethod
-    def _prepare_input(self, state: AgentState) -> Any:
-        """Подготавливает список сообщений для модели"""
-        pass
+    async def _aprepare_input(self, state: AgentState) -> AgentState:
+        """Асинхронная подготовка входного состояния (расширение по умолчанию)."""
+        return state
+
     
     @abstractmethod
     async def _handle_output(self, result: Any, state: AgentState) -> AgentState:
@@ -105,11 +105,13 @@ class BaseAgent(ABC):
         logger.debug("[%s] Input state: %s...", self.name, state.get('messages', 'N/A')[:100])
         
         try:
-            # Подготавливаем входные данные
-            messages = self._prepare_input(state)
+            # Асинхронная подготовка входных данных (например, обогащение схемой БД)
+            state = await self._aprepare_input(state)
             
             # Выполняем модель напрямую на списке сообщений
-            result = await self.runnable_chain.ainvoke(messages)
+            result = await self.runnable_chain.ainvoke(state)
+
+            self._check_for_tool_errors(state)
             
             # Сохраняем ответ в историю сообщений
             if isinstance(result, BaseMessage):
@@ -152,17 +154,86 @@ class BaseAgent(ABC):
         """Проверяет, содержит ли сообщение запросы на вызов инструментов"""
         return isinstance(message, AIMessage) and hasattr(message, 'tool_calls') and bool(message.tool_calls)
     
-    def _check_for_tool_errors(self, state: AgentState) -> None:
-        """Check if any tool execution failed and raise an error if so."""
-        from langchain_core.messages import ToolMessage
+    def _get_last_tool_message(self, state: AgentState, tool_name: Optional[str] = None) -> Optional[ToolMessage]:
+        """
+        Получает последнее сообщение от инструмента.
+        
+        Args:
+            state: Текущее состояние агента с историей сообщений
+            tool_name: Имя инструмента для фильтрации (опционально). Если None, возвращает первое найденное сообщение от любого инструмента
+            
+        Returns:
+            Последнее сообщение от инструмента или None, если не найдено
+            
+        Raises:
+            ValueError: Если указанный инструмент недоступен агенту
+        """
+        # Validate that tools are provided to this agent
+        if not self.tools:
+            logger.warning("No tools provided to agent %s", self.name)
+            return None
+        
+        # If tool_name is specified, validate it exists
+        if tool_name is not None:
+            available_tool_names = [tool.name for tool in self.tools]
+            if tool_name not in available_tool_names:
+                raise ValueError(f"Tool '{tool_name}' is not available to agent '{self.name}'. Available tools: {available_tool_names}")
         
         messages = state.get("messages", [])
+        
+        # Ищем ToolMessage в обратном порядке (от последнего к первому)
         for message in reversed(messages):
             if isinstance(message, ToolMessage):
-                # Check if this is an error message
-                if message.status == "error":
-                    logger.error("Tool execution failed: %s", message.content)
-                    raise RuntimeError(f"Tool '{message.name}' failed: {message.content}")
-                # Stop checking after we find the first ToolMessage (most recent tool call)
-                break
+                # Если указано имя инструмента, проверяем соответствие
+                if tool_name is None or message.name == tool_name:
+                    return message
+        
+        return None
+    
+    def _check_for_tool_errors(self, state: AgentState) -> None:
+        """Check if any tool execution failed and handle gracefully."""
+        last_tool_message = self._get_last_tool_message(state)
+        
+        if last_tool_message and hasattr(last_tool_message, 'status') and last_tool_message.status == "error":
+            logger.error("Tool execution failed: %s", last_tool_message.content)
+            # raise ValueError(f"Tool execution failed: {last_tool_message.content}")
+
+    def _extract_data_from_tool(self, state: AgentState, tool_name: Optional[str] = None) -> Optional[Any]:
+        """
+        Generic method to extract data from the last message of a specific tool.
+        
+        Args:
+            state: Current agent state containing message history
+            tool_name: Name of the tool to extract data from (optional). If None, uses the first available tool message
+            
+        Returns:
+            Parsed data from the tool's last message, or None if not found/invalid
+            
+        Raises:
+            ValueError: If the tool is not provided to this agent (raised by _get_last_tool_message)
+        """
+        logger.info(f"Extracting data from tool '{tool_name}' for agent '{self.name}'")
+        
+        # Get the last message from the specified tool (validation is handled in _get_last_tool_message)
+        last_tool_message = self._get_last_tool_message(state, tool_name)
+        if not last_tool_message:
+            logger.info("No messages found for tool '%s'", tool_name or "any")
+            return None
+        
+        logger.info(f"Found tool message: name={last_tool_message.name}, content_length={len(last_tool_message.content) if hasattr(last_tool_message, 'content') else 'N/A'}")
+        
+        # Check for errors
+        if hasattr(last_tool_message, 'status') and last_tool_message.status == "error":
+            logger.error("Tool '%s' execution failed: %s", last_tool_message.name, last_tool_message.content)
+            return None
+        
+        # Parse the content as JSON
+        try:
+            import json
+            data = json.loads(last_tool_message.content)
+            logger.info("Successfully extracted data from tool '%s': %d items", last_tool_message.name, len(data) if isinstance(data, list) else 1)
+            return data
+        except (json.JSONDecodeError, ValueError, TypeError) as e:
+            logger.warning("Failed to parse JSON data from tool '%s': %s. Content: %s", last_tool_message.name, e, last_tool_message.content[:200])
+            return None
         
