@@ -104,7 +104,7 @@ uv run python scripts/init_db.py
 
 3. **Запуск API**:
 ```bash
-uv run python src/api/main.py
+uv run uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 ```
 
 ### 📡 API эндпоинты

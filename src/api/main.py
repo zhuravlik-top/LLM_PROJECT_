@@ -24,6 +24,8 @@ _configure_logging()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.db = DatabaseManager()
+    # Ensure database tables exist at startup
+    await app.state.db.ensure_tables_exist()
     yield
     await app.state.db.dispose()
 
